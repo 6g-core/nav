@@ -9,8 +9,10 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 
 def generate_launch_description():
     ld = LaunchDescription()
-    ld.add_action(DeclareLaunchArgument('button_testclient_base_url', default_value=''))
-    ld.add_action(DeclareLaunchArgument('right_button_mask', default_value='128'))
+    # The handheld-control deployment is fixed to the current dog/arm host.
+    # Do not derive this endpoint from runtime environment variables.
+    ld.add_action(DeclareLaunchArgument('arm_base_url', default_value='http://192.168.123.100:18891'))
+    ld.add_action(DeclareLaunchArgument('button_testclient_base_url', default_value='http://10.40.9.134:19100'))
 
     go2_base_node = Node(
         package='go2_base',
@@ -54,8 +56,8 @@ def generate_launch_description():
         name='start_button_sender',
         output='screen',
         parameters=[{
+            'arm_base_url': LaunchConfiguration('arm_base_url'),
             'button_testclient_base_url': LaunchConfiguration('button_testclient_base_url'),
-            'right_button_mask': LaunchConfiguration('right_button_mask'),
         }],
     )
     # ========================================
