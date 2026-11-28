@@ -10,6 +10,10 @@ from rclpy.node import Node
 from unitree_go.msg import WirelessController
 from go2_start_button_sender.button_actions import ButtonGestures, RIGHT
 
+# 核心网端点文件：换核心网地址只需改这个文件（或 ros2 param set），
+# 不必再改 launch、也不必重新部署 nav。
+DEFAULT_CORE_ENDPOINT_FILE = '/home/unitree/dog_core_endpoint.json'
+
 
 class StartButtonSender(Node):
     def __init__(self):
@@ -18,7 +22,11 @@ class StartButtonSender(Node):
             return self.declare_parameter(name, default).value
         self.nav = str(param('nav_base_url', 'http://127.0.0.1:10088')).rstrip('/')
         self.arm = str(param('arm_base_url', 'http://192.168.123.100:18891')).rstrip('/')
+        # 核心网端点支持运行期下发（见 resolve_testclient）；launch 传入的值
+        # 只是最低优先级的兜底，换核心网地址不必再改 launch 或重新部署。
         self.testclient = str(param('button_testclient_base_url', '')).rstrip('/')
+        self.initial_testclient = self.testclient
+        self.core_endpoint_file = str(param('core_endpoint_file', DEFAULT_CORE_ENDPOINT_FILE))
         self.retract_pose = str(param('retract_pose', '/home/ubuntu/marm_demo_auto/src/control/d1_pose0.json'))
         mask = int(param('right_button_mask', RIGHT))
         if mask != RIGHT:
@@ -34,7 +42,44 @@ class StartButtonSender(Node):
         self.opener = build_opener(ProxyHandler({}))
         self.sub = self.create_subscription(WirelessController, '/wirelesscontroller', self.controller_callback, 10)
         self.get_logger().info('double-click UP=4096 forward, LEFT=32768 retract, DOWN=16384 return, RIGHT=8192 local workflow; START=4 grab; long-press START=testclient workflow')
-        self.get_logger().info('nav=%s arm=%s testclient=%s' % (self.nav, self.arm, self.testclient or '<unset>'))
+        base, source = self.resolve_testclient()
+        self.get_logger().info('nav=%s arm=%s testclient=%s (source=%s)'
+                               % (self.nav, self.arm, base or '<unset>', source))
+
+    def resolve_testclient(self):
+        """解析长按 START 要调用的核心网端点，每次动作时重新解析。
+
+        优先级（从高到低）：
+          1. 运行期 ROS 参数 —— ros2 param set /start_button_sender button_testclient_base_url http://...
+          2. 端点文件 —— DEFAULT_CORE_ENDPOINT_FILE，供部署脚本/配置接口写入
+          3. DOG_CORE_BASE_URL 环境变量
+          4. 启动时 launch 传入的参数（兜底）
+        """
+        try:
+            live = str(self.get_parameter('button_testclient_base_url').value or '').strip().rstrip('/')
+        except Exception:
+            live = ''
+        if live and live != self.initial_testclient:
+            return live, 'ros_param'
+
+        try:
+            with open(self.core_endpoint_file, 'r', encoding='utf-8') as handle:
+                data = json.load(handle)
+            for key in ('core_base_url', 'button_testclient_base_url', 'testclient_base_url'):
+                value = str(data.get(key) or '').strip().rstrip('/')
+                if value:
+                    return value, self.core_endpoint_file
+        except FileNotFoundError:
+            pass
+        except Exception as exc:
+            self.get_logger().warning('cannot read %s: %s' % (self.core_endpoint_file, exc))
+
+        env = os.getenv('DOG_CORE_BASE_URL', '').strip().rstrip('/')
+        if env:
+            return env, 'DOG_CORE_BASE_URL'
+        if self.initial_testclient:
+            return self.initial_testclient, 'launch_param'
+        return '', 'unset'
 
     def controller_callback(self, msg):
         keys, now = int(msg.keys), time.monotonic()
@@ -92,9 +137,14 @@ class StartButtonSender(Node):
             elif action == 'local_workflow':
                 self.run_local_workflow()
             elif action == 'testclient_workflow':
-                if not self.testclient:
-                    raise RuntimeError('button_testclient_base_url is not configured')
-                self.http('POST', self.testclient + '/api/v1/rabbit/start', {})
+                base, source = self.resolve_testclient()
+                if not base:
+                    raise RuntimeError(
+                        'core endpoint not configured; write {"core_base_url": "http://<core-ip>:19100"} '
+                        'to %s, or run: ros2 param set /start_button_sender '
+                        'button_testclient_base_url http://<core-ip>:19100' % self.core_endpoint_file)
+                self.get_logger().info('testclient workflow -> %s (source=%s)' % (base, source))
+                self.http('POST', base + '/api/v1/rabbit/start', {})
             else:
                 payload = ({'target': 'white toy rabbit'} if action == 'grab' else
                            {'input': self.retract_pose, 'debug': False, 'log': True})

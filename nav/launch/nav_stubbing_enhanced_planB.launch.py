@@ -12,7 +12,12 @@ def generate_launch_description():
     # The handheld-control deployment is fixed to the current dog/arm host.
     # Do not derive this endpoint from runtime environment variables.
     ld.add_action(DeclareLaunchArgument('arm_base_url', default_value='http://192.168.123.100:18891'))
-    ld.add_action(DeclareLaunchArgument('button_testclient_base_url', default_value='http://10.30.100.102:19100'))
+    # 长按 START 的目标端点不再写死在 launch 里，按优先级解析：
+    #   1) ros2 param set /start_button_sender button_testclient_base_url http://...
+    #   2) /home/unitree/dog_core_endpoint.json 里的 core_base_url
+    #   3) DOG_CORE_BASE_URL 环境变量
+    #   4) 本参数（默认空，仅兜底）
+    ld.add_action(DeclareLaunchArgument('button_testclient_base_url', default_value=''))
 
     go2_base_node = Node(
         package='go2_base',
