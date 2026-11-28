@@ -12,7 +12,7 @@ def generate_launch_description():
     # The handheld-control deployment is fixed to the current dog/arm host.
     # Do not derive this endpoint from runtime environment variables.
     ld.add_action(DeclareLaunchArgument('arm_base_url', default_value='http://192.168.123.100:18891'))
-    ld.add_action(DeclareLaunchArgument('button_testclient_base_url', default_value='http://10.40.9.134:19100'))
+    ld.add_action(DeclareLaunchArgument('button_testclient_base_url', default_value='http://10.30.100.102:19100'))
 
     go2_base_node = Node(
         package='go2_base',
